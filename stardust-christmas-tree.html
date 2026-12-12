@@ -40,7 +40,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 <div class="m" id="m"><div class="x" id="mb"></div></div>
 <script>
 (()=>{
-let hbT=0;const bz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(_){}try{const l=document.getElementById("hz");if(l)l.click()}catch(_){}};const Q=new URLSearchParams(location.search),$=i=>document.getElementById(i),V=$("c"),X=V.getContext("2d"),{sin:Sn,cos:Cs,pow:Pw,exp:Ex,abs:Ab,min:Mn,max:Mx,sqrt:Sq,random:rn}=Math,P=6.2832;
+let hbT=0;const hbStart=()=>{clearInterval(hbT);const ph=(performance.now()-t0)%667;setTimeout(()=>{bz([70,90,50]);hbT=setInterval(()=>bz([70,90,50]),667);},(667-ph+67)%667);};const bz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(_){}try{const l=document.getElementById("hz");if(l)l.click()}catch(_){}};const Q=new URLSearchParams(location.search),$=i=>document.getElementById(i),V=$("c"),X=V.getContext("2d"),{sin:Sn,cos:Cs,pow:Pw,exp:Ex,abs:Ab,min:Mn,max:Mx,sqrt:Sq,random:rn}=Math,P=6.2832;
 let W=0,H=0,D=1,sd=20261225,ac=0,mt=0,gt=0;
 const R=()=>(sd=(sd*1664525+1013904223)>>>0)/4294967296,A=(c,a)=>`rgba(${c},${a})`,mk=(n,f)=>Array.from({length:n},(_,i)=>f(i));
 const C=(x,y,r,c)=>{X.fillStyle=c;X.beginPath();X.arc(x,y,r,0,P);X.fill();};
@@ -68,7 +68,7 @@ const mu=()=>{const a=$("au");if(S.mu){a.pause();S.mu=0;}else{a.currentTime=0;a.
 const cl=()=>$("m").classList.remove("o"),ec=s=>s.replace(/</g,"<");
 const opC=()=>{$("mb").innerHTML=`<div style="font-size:11px;letter-spacing:.22em;color:var(--a)">CHRISTMAS GIFT · 专属冬夜信笺</div><em>Merry Christmas</em><div style="color:var(--a);letter-spacing:.18em;font-size:14px">To  ${ec(S.to)}</div><p>${ec(S.msg)}</p><div class="fr">From  ${ec(S.fr)}</div><div class="r"><button class="b o" id="g1">✧ 再放一场烟花</button><button class="b" id="g2">收起贺卡</button></div>`;$("m").classList.add("o");$("g1").onclick=()=>{cl();S.md=0;S.ldT=0;sy();sv();};$("g2").onclick=()=>{cl();S.md=0;S.ldT=0;sy();};};
 const opE=()=>{$("mb").innerHTML=`<h3>定制专属圣诞树</h3><label>收件人名字（To）</label><input id="i1" maxlength="20"><label>你的落款（From）</label><input id="i3" maxlength="20"><label>3D 礼盒里的悄悄话（点拆礼盒弹出）</label><textarea id="i2" rows="3" maxlength="120"></textarea><div class="r"><button class="b" id="e1">取消</button><button class="b o" id="e2">保存点亮</button></div>`;$("i1").value=S.to;$("i3").value=S.fr;$("i2").value=S.msg;$("m").classList.add("o");$("e1").onclick=cl;$("e2").onclick=()=>{S.to=$("i1").value.trim()||"想见的人";S.fr=$("i3").value.trim()||"一直想见你的人";S.msg=$("i2").value.trim()||S.msg;sy();cl();sv();};};
-const md=m=>{clearTimeout(gt);S.md=S.md===m?0:m;S.ldT=0;cl();sy();clearInterval(hbT);if(S.md===1){bz([60,80,40]);hbT=setInterval(()=>bz([60,80,40]),667);}if(S.md===3)gt=setTimeout(()=>{S.ldT=1;sv();setTimeout(opC,700);},950);};
+const md=m=>{clearTimeout(gt);S.md=S.md===m?0:m;S.ldT=0;cl();sy();clearInterval(hbT);if(S.md===1)hbStart();if(S.md===3)gt=setTimeout(()=>{S.ldT=1;sv();setTimeout(opC,700);},950);};
 $("dk").onclick=e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;if(d.t){S.th=+d.t;sy();}else if(d.m)md(+d.m);else if(d.a==="1")sv();else if(d.a==="2"){S.ln^=1;sy();}else if(d.a==="3")opE();else if(d.a==="4")mu();};
 $("to").onclick=$("th").onclick=opE;
 const rs=()=>{D=Mn(devicePixelRatio||1,2);W=V.width=innerWidth*D;H=V.height=innerHeight*D;};addEventListener("resize",rs);rs();
@@ -76,7 +76,7 @@ V.onpointerdown=e=>{const n=performance.now();if(n-S.lt<280)md((S.md+1)%4);S.lt=
 addEventListener("pointermove",e=>{if(e.clientY<innerHeight*.7&&rn()<.4)FD.push([e.clientX*D,e.clientY*D,(rn()-.5)*35,14+rn()*30,0]);if(!S.dr)return;const dx=e.clientX-S.lx,dy=e.clientY-S.ly;S.mv+=Math.hypot(dx,dy);S.lx=e.clientX;S.ly=e.clientY;S.ry+=dx*.008;S.rx=Mx(-.2,Mn(.55,S.rx+dy*.005));S.vy=dx*.09;});
 addEventListener("pointerup",e=>{if(S.dr&&S.mv<7&&e.target===V&&e.clientY<innerHeight*.66)bm(e.clientX/innerWidth,e.clientY/innerHeight);S.dr=0;});
 V.onwheel=e=>{e.preventDefault();S.zm=Mx(.65,Mn(1.65,S.zm-e.deltaY*.001));};
-if(S.md===1){bz([60,80,40]);hbT=setInterval(()=>bz([60,80,40]),667);}if(Q.get("fireworks")==="1")sv(1);if(Q.get("card")==="1")opC();if(Q.get("custom")==="1")opE();setTimeout(()=>$("p").style.opacity=0,6000);
+if(Q.get("fireworks")==="1")sv(1);if(Q.get("card")==="1")opC();if(Q.get("custom")==="1")opE();setTimeout(()=>$("p").style.opacity=0,6000);
 let lt=performance.now();const t0=lt;
 const lp=now=>{
 requestAnimationFrame(lp);const dt=Mn(.05,(now-lt)/1000),tm=(now-t0)/1000;lt=now;
@@ -118,7 +118,7 @@ for(let i=FW.length-1;i>=0;i--){const fw=FW[i];fw[2]+=dt;if(fw[2]>2.8){FW.splice
 for(let i=FD.length-1;i>=0;i--){const p=FD[i];p[4]+=dt;if(p[4]>.7){FD.splice(i,1);continue;}p[0]+=p[2]*dt;p[1]+=p[3]*dt;C(p[0],p[1],2.2*D*(1-p[4]/.7),A("255,228,150",(1-p[4]/.7)*.8));}
 X.restore();
 };
-requestAnimationFrame(lp);
+requestAnimationFrame(lp);if(S.md===1)hbStart();
 })();
 </script>
 </body>
