@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>中文版2048</title>
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+    </style>
+    <style>
+      :root{
+        --bg:#faf8ef; --panel:#fffdf6; --ink:#776e65; --ink-strong:#5c5348;
+        --board:#bbada0; --cell:rgba(238,228,218,.35);
+        --btn:#8f7a66; --btn-ink:#f9f6f2; --btn-hover:#9c8a76;
+        --score-bg:#bbada0; --score-ink:#fff;
+        --seg-bg:#e7ddcf; --seg-on:#8f7a66; --seg-on-ink:#fff;
+        --shadow:0 10px 30px rgba(119,110,101,.18);
+        --overlay:rgba(238,228,218,.78);
+      }
+      @media (prefers-color-scheme: dark){
+        :root{
+          --bg:#1c1a17; --panel:#26231f; --ink:#cbbfab; --ink-strong:#efe6d8;
+          --board:#3a352e; --cell:rgba(255,248,235,.07);
+          --btn:#a68b6d; --btn-ink:#fff8ee; --btn-hover:#b89b7a;
+          --score-bg:#3a352e; --score-ink:#f5ecdd;
+          --seg-bg:#322d26; --seg-on:#a68b6d; --seg-on-ink:#fff8ee;
+          --shadow:0 10px 30px rgba(0,0,0,.45);
+          --overlay:rgba(28,26,23,.82);
+        }
+      }
+      *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+      html,body{margin:0;padding:0;}
+      body{
+        background:var(--bg); color:var(--ink);
+        font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+        min-height:100dvh;
+      }
+      .wrap{max-width:560px;margin:0 auto;padding:20px 16px 28px;}
+      .top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+      h1{margin:0;font-size:52px;line-height:1;font-weight:800;color:var(--ink-strong);letter-spacing:.5px;}
+      .sub{margin:6px 0 0;font-size:14px;}
+      .scores{display:flex;gap:8px;}
+      .score-box{
+        background:var(--score-bg);color:var(--score-ink);border-radius:8px;
+        min-width:86px;padding:7px 12px 9px;text-align:center;position:relative;
+      }
+      .score-box .label{font-size:12px;font-weight:700;letter-spacing:2px;opacity:.85;}
+      .score-box .value{font-size:24px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;}
+      .gain{
+        position:absolute;left:50%;top:2px;transform:translateX(-50%);
+        font-size:16px;font-weight:800;color:var(--ink-strong);opacity:0;pointer-events:none;
+      }
+      .gain.show{animation:gainFloat .7s ease-out forwards;}
+      @keyframes gainFloat{0%{opacity:0;transform:translate(-50%,6px);}25%{opacity:1;}100%{opacity:0;transform:translate(-50%,-22px);}}
+      .stats{display:flex;gap:8px;margin:14px 0 12px;flex-wrap:wrap;}
+      .stat{
+        flex:1;min-width:100px;background:var(--panel);border-radius:8px;padding:8px 12px;
+        display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+      }
+      .stat .k{font-size:13px;white-space:nowrap;}
+      .stat .v{white-space:nowrap;font-size:19px;font-weight:800;color:var(--ink-strong);font-variant-numeric:tabular-nums;}
+      .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch;}
+      button{
+        font:inherit;font-weight:700;border:0;border-radius:8px;cursor:pointer;
+        background:var(--btn);color:var(--btn-ink);padding:10px 16px;font-size:15px;
+        min-height:44px;transition:background .15s, transform .05s;
+      }
+      button:hover{background:var(--btn-hover);}
+      button:active{transform:scale(.97);}
+      button:disabled{opacity:.45;cursor:default;transform:none;}
+      button.primary{background:#edc22e;color:#5c4a00;}
+      button.primary:hover{background:#f2cc45;}
+      button.ghost{background:var(--seg-bg);color:var(--ink-strong);}
+      button.ghost:hover{filter:brightness(1.04);}
+      .speed-row{display:flex;align-items:center;gap:10px;margin:12px 0 16px;flex-wrap:wrap;}
+      .speed-row .k{font-size:14px;font-weight:700;}
+      .seg{display:flex;background:var(--seg-bg);border-radius:10px;padding:4px;gap:4px;flex:1;min-width:240px;}
+      .seg button{
+        flex:1;background:transparent;color:var(--ink);padding:8px 6px;font-size:14px;border-radius:7px;min-height:40px;
+      }
+      .seg button.on{background:var(--seg-on);color:var(--seg-on-ink);box-shadow:0 2px 8px rgba(0,0,0,.15);}
+      .seg button:hover{background:transparent;}
+      .seg button.on:hover{background:var(--seg-on);}
+      .board-wrap{position:relative;}
+      .board{
+        --gap:12px;
+        position:relative;width:100%;aspect-ratio:1/1;background:var(--board);
+        border-radius:12px;box-shadow:var(--shadow);touch-action:none;user-select:none;
+      }
+      .cells{position:absolute;inset:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:var(--gap);padding:var(--gap);}
+      .cell{background:var(--cell);border-radius:8px;}
+      .tiles{position:absolute;inset:0;}
+      .tile{
+        position:absolute;left:0;top:0;border-radius:8px;
+        display:flex;align-items:center;justify-content:center;
+        font-weight:800;font-variant-numeric:tabular-nums;
+        will-change:transform;
+      }
+      .tile.pop{animation:pop .22s ease-out;}
+      .tile.spawn{animation:spawnIn .2s ease-out;}
+      @keyframes pop{0%{scale:1;}45%{scale:1.16;}100%{scale:1;}}
+      @keyframes spawnIn{0%{scale:.4;opacity:0;}100%{scale:1;opacity:1;}}
+      .overlay{
+        position:absolute;inset:0;border-radius:12px;background:var(--overlay);
+        display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+        text-align:center;padding:20px;z-index:5;backdrop-filter:blur(2px);
+      }
+      .overlay.show{display:flex;}
+      .overlay h2{margin:0;font-size:40px;color:var(--ink-strong);}
+      .overlay p{margin:0;font-size:16px;}
+      .overlay .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:center;}
+      .toast{
+        position:absolute;left:50%;top:14px;transform:translate(-50%,-8px);z-index:6;
+        background:rgba(60,50,38,.92);color:#ffe9a8;font-weight:800;font-size:16px;
+        padding:9px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:all .3s;white-space:nowrap;
+      }
+      .toast.show{opacity:1;transform:translate(-50%,0);}
+      .hint{margin:16px 2px 0;font-size:13.5px;line-height:1.7;}
+      .hint b{color:var(--ink-strong);}
+      @media (max-width:480px){
+        h1{font-size:42px;}
+        .score-box{min-width:76px;padding:6px 10px 8px;}
+        .score-box .value{font-size:20px;}
+        .wrap{padding:14px 12px 24px;}
+        button{padding:10px 13px;font-size:14.5px;}
+      }
+      @media (prefers-reduced-motion: reduce){
+        .tile{transition:none !important;}
+        .tile.pop,.tile.spawn,.gain.show{animation:none;}
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <div class="top">
+        <div>
+          <h1>2048</h1>
+          <p class="sub">合并相同方块，一路冲向 <b>32768</b></p>
+        </div>
+        <div class="scores">
+          <div class="score-box">
+            <div class="label">得分</div>
+            <div class="value" id="score">0</div>
+            <div class="gain" id="gain"></div>
+          </div>
+          <div class="score-box">
+            <div class="label">最高分</div>
+            <div class="value" id="best">0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><span class="k">最高方块</span><span class="v" id="maxTile">2</span></div>
+        <div class="stat"><span class="k">步数</span><span class="v" id="steps">0</span></div>
+        <div class="stat"><span class="k">状态</span><span class="v" id="status">手动</span></div>
+      </div>
+
+      <div class="controls">
+        <button id="btnNew" type="button">新开一局</button>
+        <button id="btnAI" class="primary" type="button">开始 AI</button>
+        <button id="btnStep" class="ghost" type="button">单步</button>
+        <button id="btnUndo" class="ghost" type="button">撤销</button>
+      </div>
+
+      <div class="speed-row">
+        <span class="k">AI 速度</span>
+        <div class="seg" id="speedSeg" role="group" aria-label="AI 速度">
+          <button type="button" data-speed="slow">慢速欣赏</button>
+          <button type="button" data-speed="medium" class="on">中速</button>
+          <button type="button" data-speed="fast">最快</button>
+        </div>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board" id="board" aria-label="2048 棋盘">
+          <div class="cells" id="cells"></div>
+          <div class="tiles" id="tiles"></div>
+          <div class="toast" id="toast"></div>
+          <div class="overlay" id="overlay">
+            <h2 id="overlayTitle">游戏结束</h2>
+            <p id="overlayText"></p>
+            <div class="row">
+              <button id="btnAgain" class="primary" type="button">再来一局</button>
+              <button id="btnUndoOver" class="ghost" type="button">撤销一步</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="hint">
+        <b>自己玩：</b>方向键 / WASD 移动，手机上在棋盘上滑动。<br>
+        <b>看 AI 玩：</b>点「开始 AI」，它用 Expectimax 搜索（ziap/2048-ai 的算法思路）自动合并；
+        慢速欣赏一步步看，最快全速冲刺。手动移动会暂停 AI。
+      </p>
+    </main>
+
+    <script>
+    'use strict';
+    /* ============ 启发式行表 + Expectimax（ziap/2048-ai 思路的 JS 实现） ============
+       棋盘表示为 4 行 16 位整数，每格 4 位存指数（2=1, 4=2, 2048=11…）。
+       行表预计算：向左移动结果、合并得分、启发式分（空格/可合并/单调性/数值和）。 */
+    var LOST = 200000;
+    var scoreTable = new Float32Array(65536);
+    var leftResult = new Uint16Array(65536);
+    var leftScore = new Int32Array(65536);
+    var revTable = new Uint16Array(65536);
+    (function buildTables(){
+      var MONO_P=4, MONO_W=47, SUM_P=3.5, SUM_W=11, MERGE_W=700, EMPTY_W=270;
+      for (var row=0; row<65536; row++){
+        revTable[row] = ((row&0x000f)<<12)|((row&0x00f0)<<4)|((row&0x0f00)>>>4)|((row&0xf000)>>>12);
+        var line=[row&15,(row>>4)&15,(row>>8)&15,(row>>12)&15];
+        var sum=0, empty=0, merges=0, prev=0, counter=0, i, rank;
+        for (i=0;i<4;i++){
+          rank=line[i];
+          sum += rank ? Math.pow(rank,SUM_P) : 0;
+          if (rank===0) empty++;
+          else {
+            if (prev===rank) counter++;
+            else if (counter>0){ merges+=1+counter; counter=0; }
+            prev=rank;
+          }
+        }
+        if (counter>0) merges+=1+counter;
+        var monoL=0, monoR=0;
+        for (i=1;i<4;i++){
+          var l=line[i-1]?Math.pow(line[i-1],MONO_P):0;
+          var r=line[i]?Math.pow(line[i],MONO_P):0;
+          if (line[i-1]>line[i]) monoL+=l-r; else monoR+=r-l;
+        }
+        scoreTable[row]=LOST + EMPTY_W*empty + MERGE_W*merges
+          - MONO_W*Math.min(monoL,monoR) - SUM_W*sum;
+        var tiles=line.filter(function(x){return x!==0;});
+        var out=[], gain=0;
+        for (i=0;i<tiles.length;i++){
+          if (i+1<tiles.length && tiles[i]===tiles[i+1] && tiles[i]<15){
+            out.push(tiles[i]+1); gain += 1<<(tiles[i]+1); i++;
+          } else out.push(tiles[i]);
+        }
+        while (out.length<4) out.push(0);
+        leftResult[row]=out[0]|(out[1]<<4)|(out[2]<<8)|(out[3]<<12);
+        leftScore[row]=gain;
+      }
+    })();
+
+    function transposeRows(b,out){
+      for (var c=0;c<4;c++){
+        out[c]= ((b[0]>>(c*4))&15) | (((b[1]>>(c*4))&15)<<4)
+              | (((b[2]>>(c*4))&15)<<8) | (((b[3]>>(c*4))&15)<<12);
+      }
+      return out;
+    }
+    var _t=[0,0,0,0];
+    function evaluate(b){
+      transposeRows(b,_t);
+      return scoreTable[b[0]]+scoreTable[b[1]]+scoreTable[b[2]]+scoreTable[b[3]]
+           + scoreTable[_t[0]]+scoreTable[_t[1]]+scoreTable[_t[2]]+scoreTable[_t[3]];
+    }
+    // dir: 0左 1右 2上 3下；返回新棋盘或 null（没动）
+    function moveBoard(b,dir){
+      var rows=b;
+      if (dir>=2) rows=transposeRows(b,[0,0,0,0]);
+      var flip=(dir===1||dir===3);
+      var out=[0,0,0,0], moved=false;
+      for (var i=0;i<4;i++){
+        var row=flip?revTable[rows[i]]:rows[i];
+        var res=leftResult[row];
+        out[i]=flip?revTable[res]:res;
+        if (out[i]!==rows[i]) moved=true;
+      }
+      if (!moved) return null;
+      return dir>=2 ? transposeRows(out,[0,0,0,0]) : out;
+    }
+    function emptyList(b){
+      var list=[];
+      for (var r=0;r<4;r++){
+        var row=b[r];
+        if ((row&15)===0) list.push(r*4);
+        if ((row&0xf0)===0) list.push(r*4+1);
+        if ((row&0xf00)===0) list.push(r*4+2);
+        if ((row&0xf000)===0) list.push(r*4+3);
+      }
+      return list;
+    }
+    // 置换表（类型化数组 + 代际标记，避免每步清空）
+    var CACHE_SIZE=1<<20, CACHE_MASK=CACHE_SIZE-1;
+    var cKey=new Uint32Array(CACHE_SIZE*2);
+    var cDepth=new Int8Array(CACHE_SIZE);
+    var cVal=new Float32Array(CACHE_SIZE);
+    var cGen=new Int32Array(CACHE_SIZE);
+    var cacheGen=1;
+    function hashBoard(b){
+      var h=(b[0]*2654435761)^(b[1]*2246822519)^(b[2]*3266489917)^(b[3]*668265263);
+      h^=h>>>13; h*=0x5bd1e995; h^=h>>>15;
+      return h&CACHE_MASK;
+    }
+    var PROB_CUTOFF=0.0005;
+    function expectNode(b,depth,prob){
+      if (depth===0 || prob<PROB_CUTOFF) return evaluate(b);
+      var idx=hashBoard(b);
+      var k0=(b[0]|(b[1]<<16))>>>0, k1=(b[2]|(b[3]<<16))>>>0;
+      if (cGen[idx]===cacheGen && cKey[idx*2]===k0 && cKey[idx*2+1]===k1 && cDepth[idx]>=depth){
+        return cVal[idx];
+      }
+      var emp=emptyList(b);
+      if (emp.length===0) return evaluate(b);
+      var score=0, w2=0.9/emp.length, w4=0.1/emp.length;
+      for (var i=0;i<emp.length;i++){
+        var pos=emp[i], r=pos>>2, sh=(pos&3)*4;
+        var nb=b.slice(); nb[r]|=1<<sh;
+        score+=w2*maxNode(nb,depth-1,prob*w2);
+        nb[r]=(nb[r]&~(15<<sh))|(2<<sh);
+        score+=w4*maxNode(nb,depth-1,prob*w4);
+      }
+      cGen[idx]=cacheGen; cKey[idx*2]=k0; cKey[idx*2+1]=k1; cDepth[idx]=depth; cVal[idx]=score;
+      return score;
+    }
+    function maxNode(b,depth,prob){
+      if (depth===0) return evaluate(b);
+      var best=-Infinity, any=false;
+      for (var dir=0;dir<4;dir++){
+        var m=moveBoard(b,dir);
+        if (!m) continue;
+        any=true;
+        var s=expectNode(m,depth,prob);
+        if (s>best) best=s;
+      }
+      return any ? best : evaluate(b)-LOST*4;
+    }
+    function aiBestMove(b){
+      var emp=emptyList(b).length;
+      var depth;
+      // 深度自适应：空格越少局面越危险，搜得越深（本地实测可合到 8192）
+      if (emp>=9) depth=2;
+      else if (emp>=6) depth=3;
+      else depth=4;
+      cacheGen++;
+      var bestDir=-1, bestScore=-Infinity;
+      for (var dir=0;dir<4;dir++){
+        var m=moveBoard(b,dir);
+        if (!m) continue;
+        var s=expectNode(m,depth,1);
+        if (s>bestScore){ bestScore=s; bestDir=dir; }
+      }
+      return bestDir;
+    }
+
+    /* ================= 游戏状态与渲染 ================= */
+    var boardEl=document.getElementById('board');
+    var tilesEl=document.getElementById('tiles');
+    var cellsEl=document.getElementById('cells');
+    for (var ci=0;ci<16;ci++){ var cell=document.createElement('div'); cell.className='cell'; cellsEl.appendChild(cell); }
+
+    var TILE_STYLE={
+      1:['#eee4da','#776e65'], 2:['#ede0c8','#776e65'], 3:['#f2b179','#f9f6f2'],
+      4:['#f59563','#f9f6f2'], 5:['#f67c5f','#f9f6f2'], 6:['#f65e3b','#f9f6f2'],
+      7:['#edcf72','#f9f6f2'], 8:['#edcc61','#f9f6f2'], 9:['#edc850','#f9f6f2'],
+      10:['#edc53f','#f9f6f2'], 11:['#edc22e','#f9f6f2'], 12:['#7b5ea7','#fff'],
+      13:['#3d8b8b','#fff'], 14:['#b8860b','#fff'], 15:['#2b2118','#ffd94d']
+    };
+
+    var grid=[];        // 4x4 tile 对象或 null
+    var score=0, best=0, steps=0, maxRank=1;
+    var undoStack=[];     // 撤销快照
+    var animating=false;
+    var animTimer=null;
+    var gameOver=false;
+    var milestonesHit={};
+    var nextId=1;
+
+    var SPEEDS={
+      slow:  {interval:620, anim:340, label:'AI·慢速'},
+      medium:{interval:190, anim:120, label:'AI·中速'},
+      fast:  {interval:0,   anim:0,   label:'AI·最快'}
+    };
+    var speed='medium';
+    var aiRunning=false;
+    var aiTimer=null;
+
+    function cellSize(){
+      var w=boardEl.clientWidth;
+      var gap=Math.max(8, Math.round(w*0.025));
+      boardEl.style.setProperty('--gap', gap+'px');
+      return {gap:gap, size:(w-gap*5)/4};
+    }
+    function placeTile(tile, animate){
+      var cs=cellSize();
+      var x=cs.gap + tile.c*(cs.size+cs.gap);
+      var y=cs.gap + tile.r*(cs.size+cs.gap);
+      tile.el.style.width=cs.size+'px';
+      tile.el.style.height=cs.size+'px';
+      tile.el.style.transition=animate ? ('transform '+SPEEDS[speed].anim+'ms ease-in-out') : 'none';
+      tile.el.style.transform='translate('+x+'px,'+y+'px)';
+      var val=1<<tile.rank;
+      var digits=String(val).length;
+      tile.el.style.fontSize=(cs.size*(digits<=2?0.46:digits===3?0.4:digits===4?0.33:0.27))+'px';
+    }
+    function paintTile(tile){
+      var st=TILE_STYLE[Math.min(tile.rank,15)];
+      tile.el.style.background=st[0];
+      tile.el.style.color=st[1];
+      tile.el.style.boxShadow=tile.rank>=11 ? '0 0 18px rgba(237,194,46,.55)' : 'none';
+      tile.el.textContent=String(1<<tile.rank);
+    }
+    function makeTile(rank,r,c){
+      var el=document.createElement('div');
+      el.className='tile';
+      var tile={id:nextId++, rank:rank, r:r, c:c, el:el};
+      paintTile(tile);
+      tilesEl.appendChild(el);
+      placeTile(tile,false);
+      return tile;
+    }
+    function emptyGrid(){
+      grid=[];
+      for (var r=0;r<4;r++){ grid.push([null,null,null,null]); }
+    }
+    function spawnRandom(animatePop){
+      var empties=[];
+      for (var r=0;r<4;r++) for (var c=0;c<4;c++) if (!grid[r][c]) empties.push([r,c]);
+      if (!empties.length) return null;
+      var pick=empties[(Math.random()*empties.length)|0];
+      var rank=Math.random()<0.9?1:2;
+      var tile=makeTile(rank,pick[0],pick[1]);
+      grid[pick[0]][pick[1]]=tile;
+      if (animatePop){
+        tile.el.classList.add('spawn');
+        setTimeout(function(){ tile.el.classList.remove('spawn'); },240);
+      }
+      return tile;
+    }
+    function boardRows(){
+      var rows=[0,0,0,0];
+      for (var r=0;r<4;r++) for (var c=0;c<4;c++){
+        if (grid[r][c]) rows[r]|=grid[r][c].rank<<(c*4);
+      }
+      return rows;
+    }
+    function canMove(){
+      var rows=boardRows();
+      for (var dir=0;dir<4;dir++) if (moveBoard(rows,dir)) return true;
+      return false;
+    }
+    function snapshot(){
+      var cells=[];
+      for (var r=0;r<4;r++) for (var c=0;c<4;c++) cells.push(grid[r][c]?grid[r][c].rank:0);
+      return {cells:cells, score:score, steps:steps, maxRank:maxRank};
+    }
+    function restore(snap){
+      tilesEl.innerHTML='';
+      emptyGrid();
+      for (var i=0;i<16;i++){
+        if (snap.cells[i]) grid[i>>2][i&3]=makeTile(snap.cells[i], i>>2, i&3);
+      }
+      score=snap.score; steps=snap.steps; maxRank=snap.maxRank;
+      gameOver=false;
+      hideOverlay();
+      updateStats(0);
+    }
+    function updateStats(gain){
+      document.getElementById('score').textContent=score;
+      if (score>best) best=score;
+      document.getElementById('best').textContent=best;
+      document.getElementById('maxTile').textContent=String(1<<maxRank);
+      document.getElementById('steps').textContent=steps;
+      document.getElementById('status').textContent=
+        gameOver ? '游戏结束' : (aiRunning ? SPEEDS[speed].label : '手动');
+      document.getElementById('btnAI').textContent=aiRunning ? '暂停 AI' : '开始 AI';
+      document.getElementById('btnUndo').disabled=undoStack.length===0;
+      if (gain>0){
+        var g=document.getElementById('gain');
+        g.textContent='+'+gain;
+        g.classList.remove('show');
+        void g.offsetWidth;
+        g.classList.add('show');
+      }
+    }
+    var toastTimer=null;
+    function toast(msg){
+      var t=document.getElementById('toast');
+      t.textContent=msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(function(){ t.classList.remove('show'); },2200);
+    }
+    function showOverlay(){
+      document.getElementById('overlayTitle').textContent='游戏结束';
+      document.getElementById('overlayText').textContent=
+        '最高方块 '+(1<<maxRank)+' · 得分 '+score+' · 共 '+steps+' 步';
+      document.getElementById('overlay').classList.add('show');
+    }
+    function hideOverlay(){
+      document.getElementById('overlay').classList.remove('show');
+    }
+
+    // dir: 0左 1右 2上 3下。返回是否真的移动了。
+    function doMove(dir, fromAI){
+      if (animating || gameOver) return false;
+      var vectors=[[0,-1],[0,1],[-1,0],[1,0]];
+      var dr=vectors[dir][0], dc=vectors[dir][1];
+      // 按移动方向的反序遍历，保证靠墙的先处理
+      var rs=[0,1,2,3], cs=[0,1,2,3];
+      if (dr===1) rs.reverse();
+      if (dc===1) cs.reverse();
+      var mergedThisMove={};
+      var movements=[]; // {tile, fromR, fromC, toR, toC, mergeInto}
+      var gain=0, moved=false;
+      var newGrid=[];
+      for (var r=0;r<4;r++) newGrid.push(grid[r].slice());
+
+      for (var ri=0;ri<4;ri++) for (var ci2=0;ci2<4;ci2++){
+        var r0=rs[ri], c0=cs[ci2];
+        var tile=newGrid[r0][c0];
+        if (!tile) continue;
+        var r=r0, c=c0;
+        while (true){
+          var nr=r+dr, nc=c+dc;
+          if (nr<0||nr>3||nc<0||nc>3) break;
+          var target=newGrid[nr][nc];
+          if (!target){ r=nr; c=nc; continue; }
+          if (target.rank===tile.rank && !mergedThisMove[target.id] && tile.rank<15){
+            // 合并进 target
+            mergedThisMove[target.id]=true;
+            newGrid[r0][c0]=null;
+            movements.push({tile:tile, toR:nr, toC:nc, mergeInto:target});
+            gain += 1<<(tile.rank+1);
+            moved=true;
+            tile=null;
+          }
+          break;
+        }
+        if (tile && (r!==r0 || c!==c0)){
+          newGrid[r0][c0]=null;
+          newGrid[r][c]=tile;
+          movements.push({tile:tile, toR:r, toC:c, mergeInto:null});
+          moved=true;
+        }
+      }
+      if (!moved) return false;
+
+      undoStack.push(snapshot());
+      if (undoStack.length>200) undoStack.shift();
+      grid=newGrid;
+      steps++;
+      score+=gain;
+
+      var animMs=SPEEDS[speed].anim;
+      var finish=function(){
+        movements.forEach(function(m){
+          if (m.mergeInto){
+            m.tile.el.remove();
+            m.mergeInto.rank+=1;
+            paintTile(m.mergeInto);
+            placeTile(m.mergeInto,false);
+            if (m.mergeInto.rank>maxRank){
+              maxRank=m.mergeInto.rank;
+              var val=1<<maxRank;
+              if (val>=2048 && !milestonesHit[val]){
+                milestonesHit[val]=true;
+                toast('合出 '+val+' 了！🎉');
+              }
+            }
+            if (animMs>0){
+              m.mergeInto.el.classList.add('pop');
+              setTimeout(function(){ m.mergeInto.el.classList.remove('pop'); },240);
+            }
+          }
+        });
+        spawnRandom(animMs>0);
+        animating=false;
+        if (!canMove()){
+          gameOver=true;
+          stopAI();
+          showOverlay();
+        }
+        updateStats(gain);
+      };
+
+      if (animMs>0){
+        animating=true;
+        movements.forEach(function(m){
+          m.tile.r=m.toR; m.tile.c=m.toC;
+          m.tile.el.style.zIndex=m.mergeInto?1:2;
+          placeTile(m.tile,true);
+        });
+        animTimer=setTimeout(finish, animMs+10);
+      } else {
+        movements.forEach(function(m){ m.tile.r=m.toR; m.tile.c=m.toC; });
+        // 同步完成合并与生成，再统一重绘位置
+        finish();
+        for (var r2=0;r2<4;r2++) for (var c2=0;c2<4;c2++){
+          if (grid[r2][c2]){ grid[r2][c2].r=r2; grid[r2][c2].c=c2; placeTile(grid[r2][c2],false); }
+        }
+      }
+      if (!fromAI && aiRunning) stopAI();
+      updateStats(0);
+      return true;
+    }
+
+    function newGame(){
+      stopAI();
+      if (animTimer){ clearTimeout(animTimer); animTimer=null; }
+      tilesEl.innerHTML='';
+      emptyGrid();
+      score=0; steps=0; maxRank=1; undoStack=[]; gameOver=false; milestonesHit={}; animating=false;
+      hideOverlay();
+      spawnRandom(false);
+      spawnRandom(false);
+      // 修正最高方块显示（可能生成 4）
+      maxRank=1;
+      for (var r=0;r<4;r++) for (var c=0;c<4;c++)
+        if (grid[r][c]) maxRank=Math.max(maxRank,grid[r][c].rank);
+      updateStats(0);
+    }
+
+    /* ================= AI 循环 ================= */
+    function aiStep(){
+      if (gameOver) { stopAI(); return false; }
+      var dir=aiBestMove(boardRows());
+      if (dir<0){
+        gameOver=true; stopAI(); showOverlay(); updateStats(0);
+        return false;
+      }
+      return doMove(dir,true);
+    }
+    function aiLoop(){
+      if (!aiRunning) return;
+      if (speed==='fast'){
+        var t0=performance.now();
+        var n=0;
+        do {
+          if (!aiStep()) break;
+          n++;
+        } while (aiRunning && !gameOver && n<8 && performance.now()-t0<14);
+        if (aiRunning && !gameOver) aiTimer=setTimeout(aiLoop,16);
+      } else {
+        if (!animating) aiStep();
+        if (aiRunning && !gameOver) aiTimer=setTimeout(aiLoop, SPEEDS[speed].interval);
+      }
+    }
+    function startAI(){
+      if (gameOver || aiRunning) return;
+      aiRunning=true;
+      updateStats(0);
+      aiTimer=setTimeout(aiLoop,0);
+    }
+    function stopAI(){
+      aiRunning=false;
+      if (aiTimer){ clearTimeout(aiTimer); cancelAnimationFrame(aiTimer); aiTimer=null; }
+      updateStats(0);
+    }
+
+    /* ================= 输入 ================= */
+    document.getElementById('btnNew').addEventListener('click', newGame);
+    document.getElementById('btnAgain').addEventListener('click', newGame);
+    document.getElementById('btnAI').addEventListener('click', function(){
+      if (aiRunning) stopAI(); else startAI();
+    });
+    document.getElementById('btnStep').addEventListener('click', function(){
+      stopAI();
+      if (!animating) aiStep();
+      else setTimeout(function(){ if (!aiRunning && !animating) aiStep(); }, SPEEDS[speed].anim+30);
+    });
+    function undo(){
+      if (undoStack.length===0) return;
+      if (animating){ clearTimeout(animTimer); animating=false; }
+      stopAI();
+      restore(undoStack.pop());
+    }
+    document.getElementById('btnUndo').addEventListener('click', undo);
+    document.getElementById('btnUndoOver').addEventListener('click', undo);
+
+    document.getElementById('speedSeg').addEventListener('click', function(e){
+      var btn=e.target.closest('button[data-speed]');
+      if (!btn) return;
+      speed=btn.getAttribute('data-speed');
+      var btns=this.querySelectorAll('button');
+      btns.forEach(function(b){ b.classList.toggle('on', b===btn); });
+      updateStats(0);
+      if (aiRunning){ // 用新速度重启循环
+        if (aiTimer){ clearTimeout(aiTimer); cancelAnimationFrame(aiTimer); }
+        aiLoop();
+      }
+    });
+
+    var KEYMAP={
+      ArrowLeft:0, ArrowRight:1, ArrowUp:2, ArrowDown:3,
+      a:0, d:1, w:2, s:3, A:0, D:1, W:2, S:3
+    };
+    document.addEventListener('keydown', function(e){
+      if (e.key===' '){ e.preventDefault(); if (aiRunning) stopAI(); else startAI(); return; }
+      var dir=KEYMAP[e.key];
+      if (dir===undefined) return;
+      e.preventDefault();
+      doMove(dir,false);
+    });
+
+    var touchX=0, touchY=0;
+    boardEl.addEventListener('touchstart', function(e){
+      touchX=e.touches[0].clientX; touchY=e.touches[0].clientY;
+    }, {passive:true});
+    boardEl.addEventListener('touchend', function(e){
+      var dx=e.changedTouches[0].clientX-touchX;
+      var dy=e.changedTouches[0].clientY-touchY;
+      if (Math.max(Math.abs(dx),Math.abs(dy))<24) return;
+      var dir=Math.abs(dx)>Math.abs(dy) ? (dx>0?1:0) : (dy>0?3:2);
+      doMove(dir,false);
+    }, {passive:true});
+    // 鼠标拖动也能玩
+    var mouseDown=null;
+    boardEl.addEventListener('pointerdown', function(e){
+      if (e.pointerType==='touch') return;
+      mouseDown=[e.clientX,e.clientY];
+    });
+    boardEl.addEventListener('pointerup', function(e){
+      if (!mouseDown) return;
+      var dx=e.clientX-mouseDown[0], dy=e.clientY-mouseDown[1];
+      mouseDown=null;
+      if (Math.max(Math.abs(dx),Math.abs(dy))<24) return;
+      var dir=Math.abs(dx)>Math.abs(dy) ? (dx>0?1:0) : (dy>0?3:2);
+      doMove(dir,false);
+    });
+
+    window.addEventListener('resize', function(){
+      for (var r=0;r<4;r++) for (var c=0;c<4;c++)
+        if (grid[r][c]) placeTile(grid[r][c],false);
+    });
+
+    newGame();
+    </script>
+  </body>
+</html>
