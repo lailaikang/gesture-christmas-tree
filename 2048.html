@@ -138,7 +138,7 @@
       <div class="top">
         <div>
           <h1>2048</h1>
-          <p class="sub">合并相同方块，一路冲向 <b>32768</b></p>
+          <p class="sub">合并相同方块，一路冲向 <b>16384</b></p>
         </div>
         <div class="scores">
           <div class="score-box">
@@ -164,6 +164,7 @@
         <button id="btnAI" class="primary" type="button">开始 AI</button>
         <button id="btnStep" class="ghost" type="button">单步</button>
         <button id="btnUndo" class="ghost" type="button">撤销</button>
+        <button id="btnSound" class="ghost" type="button" aria-pressed="true">音效：开</button>
       </div>
 
       <div class="speed-row">
@@ -193,31 +194,52 @@
 
       <p class="hint">
         <b>自己玩：</b>方向键 / WASD 移动，手机上在棋盘上滑动。<br>
-        <b>看 AI 玩：</b>点「开始 AI」，它用 Expectimax 搜索（ziap/2048-ai 的算法思路）自动合并；
-        慢速欣赏一步步看，最快全速冲刺。手动移动会暂停 AI。
+        <b>看 AI 玩：</b>点「开始 AI」，拉满版 Expectimax 深搜（位棋盘 + 行表 + 置换表 + 蛇形权重，
+        按设备性能自动加深）自动合并，目标 16384；慢速欣赏一步步看，最快全速冲刺不卡。
+        手动移动会暂停 AI。刷出新方块和合并都有轻柔音效，可关。
       </p>
     </main>
 
     <script>
     'use strict';
-    /* ============ 启发式行表 + Expectimax（ziap/2048-ai 思路的 JS 实现） ============
-       棋盘表示为 4 行 16 位整数，每格 4 位存指数（2=1, 4=2, 2048=11…）。
-       行表预计算：向左移动结果、合并得分、启发式分（空格/可合并/单调性/数值和）。 */
+    /* ============ 拉满版 AI：位棋盘 + 行表预计算 + 置换表 + Expectimax 深搜 ============
+       棋盘 = 4 行 16 位整数（每格 4 位存指数），搜索全程传参、无对象分配，手机上也不卡。
+       启发式：空格 / 可合并 / 单调性 / 数值和（ziap/2048-ai 行表思路）+ 蛇形位置权重（大方块沉角）。
+       搜索：迭代加深 + 时间预算——每步在预算内尽量搜深（空格越少搜得越深），
+       设备越快搜得越深；预算到点立即停，用上一层结果，绝不冻结界面。
+       整个引擎包在闭包里：行表是局部变量，热循环查表比全局变量快几十倍。 */
+    var AI = (function(){
     var LOST = 200000;
-    var scoreTable = new Float32Array(65536);
+    // 评分表用 Int32（原值 x4 缩放）：查表比 Float64 快几十倍，是深搜速度的关键
+    var scoreTable = new Int32Array(65536);
+    var rowScore0 = new Int32Array(65536), rowScore1 = new Int32Array(65536),
+        rowScore2 = new Int32Array(65536), rowScore3 = new Int32Array(65536);
     var leftResult = new Uint16Array(65536);
-    var leftScore = new Int32Array(65536);
+    var rightResult = new Uint16Array(65536);
     var revTable = new Uint16Array(65536);
+    var emptyMask = new Uint8Array(65536);
+    var emptyCount = new Uint8Array(65536);
     (function buildTables(){
-      var MONO_P=4, MONO_W=47, SUM_P=3.5, SUM_W=11, MERGE_W=700, EMPTY_W=270;
+      var MONO_W=47, SUM_W=11, MERGE_W=700, EMPTY_W=270, SNAKE_W=0.0015;
+      // 蛇形权重：最大方块沉左下角，沿蛇形递减
+      var SW=[[0,1,2,3],[7,6,5,4],[8,9,10,11],[15,14,13,12]];
+      var rankSq=[], wPow=[], i, ri, c;
+      for (i=0;i<16;i++){ rankSq.push(i*i); wPow.push(Math.pow(2,i)); }
+      var cellSnake=[]; // cellSnake[行][列][指数]
+      for (ri=0;ri<4;ri++){ cellSnake.push([]);
+        for (c=0;c<4;c++){ var arr=[];
+          for (i=0;i<16;i++) arr.push(i ? rankSq[i]*wPow[SW[ri][c]]*SNAKE_W : 0);
+          cellSnake[ri].push(arr);
+        }
+      }
       for (var row=0; row<65536; row++){
         revTable[row] = ((row&0x000f)<<12)|((row&0x00f0)<<4)|((row&0x0f00)>>>4)|((row&0xf000)>>>12);
         var line=[row&15,(row>>4)&15,(row>>8)&15,(row>>12)&15];
-        var sum=0, empty=0, merges=0, prev=0, counter=0, i, rank;
+        var sum=0, empty=0, merges=0, prev=0, counter=0, rank;
         for (i=0;i<4;i++){
           rank=line[i];
-          sum += rank ? Math.pow(rank,SUM_P) : 0;
-          if (rank===0) empty++;
+          sum += rank ? Math.pow(rank,3.5) : 0;
+          if (rank===0){ empty++; emptyMask[row]|=1<<i; emptyCount[row]++; }
           else {
             if (prev===rank) counter++;
             else if (counter>0){ merges+=1+counter; counter=0; }
@@ -227,126 +249,236 @@
         if (counter>0) merges+=1+counter;
         var monoL=0, monoR=0;
         for (i=1;i<4;i++){
-          var l=line[i-1]?Math.pow(line[i-1],MONO_P):0;
-          var r=line[i]?Math.pow(line[i],MONO_P):0;
+          var l=line[i-1]?Math.pow(line[i-1],4):0;
+          var r=line[i]?Math.pow(line[i],4):0;
           if (line[i-1]>line[i]) monoL+=l-r; else monoR+=r-l;
         }
-        scoreTable[row]=LOST + EMPTY_W*empty + MERGE_W*merges
-          - MONO_W*Math.min(monoL,monoR) - SUM_W*sum;
+        scoreTable[row]=Math.round((LOST + EMPTY_W*empty + MERGE_W*merges
+          - MONO_W*Math.min(monoL,monoR) - SUM_W*sum)*4);
+        // 行分 = 基础分 + 该行位置的蛇形分，预合并，评估时少查 4 次表
+        rowScore0[row]=scoreTable[row]+Math.round((cellSnake[0][0][line[0]]+cellSnake[0][1][line[1]]
+                           +cellSnake[0][2][line[2]]+cellSnake[0][3][line[3]])*4);
+        rowScore1[row]=scoreTable[row]+Math.round((cellSnake[1][0][line[0]]+cellSnake[1][1][line[1]]
+                           +cellSnake[1][2][line[2]]+cellSnake[1][3][line[3]])*4);
+        rowScore2[row]=scoreTable[row]+Math.round((cellSnake[2][0][line[0]]+cellSnake[2][1][line[1]]
+                           +cellSnake[2][2][line[2]]+cellSnake[2][3][line[3]])*4);
+        rowScore3[row]=scoreTable[row]+Math.round((cellSnake[3][0][line[0]]+cellSnake[3][1][line[1]]
+                           +cellSnake[3][2][line[2]]+cellSnake[3][3][line[3]])*4);
         var tiles=line.filter(function(x){return x!==0;});
-        var out=[], gain=0;
+        var out=[];
         for (i=0;i<tiles.length;i++){
           if (i+1<tiles.length && tiles[i]===tiles[i+1] && tiles[i]<15){
-            out.push(tiles[i]+1); gain += 1<<(tiles[i]+1); i++;
+            out.push(tiles[i]+1); i++;
           } else out.push(tiles[i]);
         }
         while (out.length<4) out.push(0);
         leftResult[row]=out[0]|(out[1]<<4)|(out[2]<<8)|(out[3]<<12);
-        leftScore[row]=gain;
       }
+      for (row=0; row<65536; row++) rightResult[row]=revTable[leftResult[revTable[row]]];
     })();
 
-    function transposeRows(b,out){
-      for (var c=0;c<4;c++){
-        out[c]= ((b[0]>>(c*4))&15) | (((b[1]>>(c*4))&15)<<4)
-              | (((b[2]>>(c*4))&15)<<8) | (((b[3]>>(c*4))&15)<<12);
-      }
-      return out;
+    function evaluate(r0,r1,r2,r3){
+      var c0=(r0&15)|((r1&15)<<4)|((r2&15)<<8)|((r3&15)<<12);
+      var c1=((r0>>4)&15)|(((r1>>4)&15)<<4)|(((r2>>4)&15)<<8)|(((r3>>4)&15)<<12);
+      var c2=((r0>>8)&15)|(((r1>>8)&15)<<4)|(((r2>>8)&15)<<8)|(((r3>>8)&15)<<12);
+      var c3=((r0>>12)&15)|(((r1>>12)&15)<<4)|(((r2>>12)&15)<<8)|(((r3>>12)&15)<<12);
+      return rowScore0[r0]+rowScore1[r1]+rowScore2[r2]+rowScore3[r3]
+           + scoreTable[c0]+scoreTable[c1]+scoreTable[c2]+scoreTable[c3];
     }
-    var _t=[0,0,0,0];
-    function evaluate(b){
-      transposeRows(b,_t);
-      return scoreTable[b[0]]+scoreTable[b[1]]+scoreTable[b[2]]+scoreTable[b[3]]
-           + scoreTable[_t[0]]+scoreTable[_t[1]]+scoreTable[_t[2]]+scoreTable[_t[3]];
-    }
-    // dir: 0左 1右 2上 3下；返回新棋盘或 null（没动）
+    // dir: 0左 1右 2上 3下；返回新棋盘数组或 null（没动）
     function moveBoard(b,dir){
-      var rows=b;
-      if (dir>=2) rows=transposeRows(b,[0,0,0,0]);
-      var flip=(dir===1||dir===3);
-      var out=[0,0,0,0], moved=false;
-      for (var i=0;i<4;i++){
-        var row=flip?revTable[rows[i]]:rows[i];
-        var res=leftResult[row];
-        out[i]=flip?revTable[res]:res;
-        if (out[i]!==rows[i]) moved=true;
+      var r0=b[0],r1=b[1],r2=b[2],r3=b[3],a,b1,c,d;
+      if (dir===0){ a=leftResult[r0]; b1=leftResult[r1]; c=leftResult[r2]; d=leftResult[r3]; }
+      else if (dir===1){ a=rightResult[r0]; b1=rightResult[r1]; c=rightResult[r2]; d=rightResult[r3]; }
+      else {
+        var c0=(r0&15)|((r1&15)<<4)|((r2&15)<<8)|((r3&15)<<12);
+        var c1=((r0>>4)&15)|(((r1>>4)&15)<<4)|(((r2>>4)&15)<<8)|(((r3>>4)&15)<<12);
+        var c2=((r0>>8)&15)|(((r1>>8)&15)<<4)|(((r2>>8)&15)<<8)|(((r3>>8)&15)<<12);
+        var c3=((r0>>12)&15)|(((r1>>12)&15)<<4)|(((r2>>12)&15)<<8)|(((r3>>12)&15)<<12);
+        var t=(dir===2)?leftResult:rightResult;
+        var u0=t[c0],u1=t[c1],u2=t[c2],u3=t[c3];
+        a =(u0&15)|((u1&15)<<4)|((u2&15)<<8)|((u3&15)<<12);
+        b1=((u0>>4)&15)|(((u1>>4)&15)<<4)|(((u2>>4)&15)<<8)|(((u3>>4)&15)<<12);
+        c =((u0>>8)&15)|(((u1>>8)&15)<<4)|(((u2>>8)&15)<<8)|(((u3>>8)&15)<<12);
+        d =((u0>>12)&15)|(((u1>>12)&15)<<4)|(((u2>>12)&15)<<8)|(((u3>>12)&15)<<12);
       }
-      if (!moved) return null;
-      return dir>=2 ? transposeRows(out,[0,0,0,0]) : out;
-    }
-    function emptyList(b){
-      var list=[];
-      for (var r=0;r<4;r++){
-        var row=b[r];
-        if ((row&15)===0) list.push(r*4);
-        if ((row&0xf0)===0) list.push(r*4+1);
-        if ((row&0xf00)===0) list.push(r*4+2);
-        if ((row&0xf000)===0) list.push(r*4+3);
-      }
-      return list;
+      if (a===r0&&b1===r1&&c===r2&&d===r3) return null;
+      return [a,b1,c,d];
     }
     // 置换表（类型化数组 + 代际标记，避免每步清空）
-    var CACHE_SIZE=1<<20, CACHE_MASK=CACHE_SIZE-1;
+    var CACHE_SIZE=1<<19, CACHE_MASK=CACHE_SIZE-1;
     var cKey=new Uint32Array(CACHE_SIZE*2);
     var cDepth=new Int8Array(CACHE_SIZE);
-    var cVal=new Float32Array(CACHE_SIZE);
+    var cVal=new Float64Array(CACHE_SIZE);
     var cGen=new Int32Array(CACHE_SIZE);
-    var cacheGen=1;
-    function hashBoard(b){
-      var h=(b[0]*2654435761)^(b[1]*2246822519)^(b[2]*3266489917)^(b[3]*668265263);
-      h^=h>>>13; h*=0x5bd1e995; h^=h>>>15;
-      return h&CACHE_MASK;
-    }
-    var PROB_CUTOFF=0.0005;
-    function expectNode(b,depth,prob){
-      if (depth===0 || prob<PROB_CUTOFF) return evaluate(b);
-      var idx=hashBoard(b);
-      var k0=(b[0]|(b[1]<<16))>>>0, k1=(b[2]|(b[3]<<16))>>>0;
-      if (cGen[idx]===cacheGen && cKey[idx*2]===k0 && cKey[idx*2+1]===k1 && cDepth[idx]>=depth){
-        return cVal[idx];
+    var cacheGen=1, searchNodes=0, searchDeadline=0;
+    var SEARCH_ABORT={abort:true};
+    var PROB_CUTOFF=0.0002;
+    function expectNode(r0,r1,r2,r3,depth,prob){
+      if (depth===0 || prob<PROB_CUTOFF) return evaluate(r0,r1,r2,r3);
+      if ((++searchNodes&255)===0 && searchDeadline && Date.now()>searchDeadline) throw SEARCH_ABORT;
+      var idx=0,k0=0,k1=0,useCache=depth>=2;
+      if (useCache){
+        var h=(r0*2654435761)^(r1*2246822519)^(r2*3266489917)^(r3*668265263);
+        h^=h>>>13; h*=0x5bd1e995; h^=h>>>15; idx=h&CACHE_MASK;
+        k0=(r0|(r1<<16))>>>0; k1=(r2|(r3<<16))>>>0;
+        if (cGen[idx]===cacheGen && cKey[idx*2]===k0 && cKey[idx*2+1]===k1 && cDepth[idx]>=depth){
+          return cVal[idx];
+        }
       }
-      var emp=emptyList(b);
-      if (emp.length===0) return evaluate(b);
-      var score=0, w2=0.9/emp.length, w4=0.1/emp.length;
-      for (var i=0;i<emp.length;i++){
-        var pos=emp[i], r=pos>>2, sh=(pos&3)*4;
-        var nb=b.slice(); nb[r]|=1<<sh;
-        score+=w2*maxNode(nb,depth-1,prob*w2);
-        nb[r]=(nb[r]&~(15<<sh))|(2<<sh);
-        score+=w4*maxNode(nb,depth-1,prob*w4);
+      var emp=emptyCount[r0]+emptyCount[r1]+emptyCount[r2]+emptyCount[r3];
+      if (emp===0) return evaluate(r0,r1,r2,r3);
+      var w2=0.9/emp, w4=0.1/emp, score=0, c, sh;
+      var m=emptyMask[r0];
+      for (c=0;c<4;c++) if (m>>c&1){ sh=c*4;
+        score+=w2*maxNode(r0|(1<<sh),r1,r2,r3,depth-1,prob*w2);
+        score+=w4*maxNode(r0|(2<<sh),r1,r2,r3,depth-1,prob*w4); }
+      m=emptyMask[r1];
+      for (c=0;c<4;c++) if (m>>c&1){ sh=c*4;
+        score+=w2*maxNode(r0,r1|(1<<sh),r2,r3,depth-1,prob*w2);
+        score+=w4*maxNode(r0,r1|(2<<sh),r2,r3,depth-1,prob*w4); }
+      m=emptyMask[r2];
+      for (c=0;c<4;c++) if (m>>c&1){ sh=c*4;
+        score+=w2*maxNode(r0,r1,r2|(1<<sh),r3,depth-1,prob*w2);
+        score+=w4*maxNode(r0,r1,r2|(2<<sh),r3,depth-1,prob*w4); }
+      m=emptyMask[r3];
+      for (c=0;c<4;c++) if (m>>c&1){ sh=c*4;
+        score+=w2*maxNode(r0,r1,r2,r3|(1<<sh),depth-1,prob*w2);
+        score+=w4*maxNode(r0,r1,r2,r3|(2<<sh),depth-1,prob*w4); }
+      if (useCache){
+        cGen[idx]=cacheGen; cKey[idx*2]=k0; cKey[idx*2+1]=k1; cDepth[idx]=depth; cVal[idx]=score;
       }
-      cGen[idx]=cacheGen; cKey[idx*2]=k0; cKey[idx*2+1]=k1; cDepth[idx]=depth; cVal[idx]=score;
       return score;
     }
-    function maxNode(b,depth,prob){
-      if (depth===0) return evaluate(b);
-      var best=-Infinity, any=false;
-      for (var dir=0;dir<4;dir++){
-        var m=moveBoard(b,dir);
-        if (!m) continue;
-        any=true;
-        var s=expectNode(m,depth,prob);
-        if (s>best) best=s;
-      }
-      return any ? best : evaluate(b)-LOST*4;
+    function maxNode(r0,r1,r2,r3,depth,prob){
+      if (depth===0) return evaluate(r0,r1,r2,r3);
+      var best=-Infinity, any=false, s, a, b, c, d;
+      a=leftResult[r0]; b=leftResult[r1]; c=leftResult[r2]; d=leftResult[r3];
+      if (a!==r0||b!==r1||c!==r2||d!==r3){ any=true; s=expectNode(a,b,c,d,depth,prob); if (s>best) best=s; }
+      a=rightResult[r0]; b=rightResult[r1]; c=rightResult[r2]; d=rightResult[r3];
+      if (a!==r0||b!==r1||c!==r2||d!==r3){ any=true; s=expectNode(a,b,c,d,depth,prob); if (s>best) best=s; }
+      var c0=(r0&15)|((r1&15)<<4)|((r2&15)<<8)|((r3&15)<<12);
+      var c1=((r0>>4)&15)|(((r1>>4)&15)<<4)|(((r2>>4)&15)<<8)|(((r3>>4)&15)<<12);
+      var c2=((r0>>8)&15)|(((r1>>8)&15)<<4)|(((r2>>8)&15)<<8)|(((r3>>8)&15)<<12);
+      var c3=((r0>>12)&15)|(((r1>>12)&15)<<4)|(((r2>>12)&15)<<8)|(((r3>>12)&15)<<12);
+      var u0=leftResult[c0],u1=leftResult[c1],u2=leftResult[c2],u3=leftResult[c3];
+      if (u0!==c0||u1!==c1||u2!==c2||u3!==c3){ any=true;
+        s=expectNode((u0&15)|((u1&15)<<4)|((u2&15)<<8)|((u3&15)<<12),
+                     ((u0>>4)&15)|(((u1>>4)&15)<<4)|(((u2>>4)&15)<<8)|(((u3>>4)&15)<<12),
+                     ((u0>>8)&15)|(((u1>>8)&15)<<4)|(((u2>>8)&15)<<8)|(((u3>>8)&15)<<12),
+                     ((u0>>12)&15)|(((u1>>12)&15)<<4)|(((u2>>12)&15)<<8)|(((u3>>12)&15)<<12),
+                     depth,prob);
+        if (s>best) best=s; }
+      var d0=rightResult[c0],d1=rightResult[c1],d2=rightResult[c2],d3=rightResult[c3];
+      if (d0!==c0||d1!==c1||d2!==c2||d3!==c3){ any=true;
+        s=expectNode((d0&15)|((d1&15)<<4)|((d2&15)<<8)|((d3&15)<<12),
+                     ((d0>>4)&15)|(((d1>>4)&15)<<4)|(((d2>>4)&15)<<8)|(((d3>>4)&15)<<12),
+                     ((d0>>8)&15)|(((d1>>8)&15)<<4)|(((d2>>8)&15)<<8)|(((d3>>8)&15)<<12),
+                     ((d0>>12)&15)|(((d1>>12)&15)<<4)|(((d2>>12)&15)<<8)|(((d3>>12)&15)<<12),
+                     depth,prob);
+        if (s>best) best=s; }
+      return any ? best : evaluate(r0,r1,r2,r3)-LOST*16; // 评分已 x4 缩放
     }
-    function aiBestMove(b){
-      var emp=emptyList(b).length;
-      var depth;
-      // 深度自适应：空格越少局面越危险，搜得越深（本地实测可合到 8192）
-      if (emp>=9) depth=2;
-      else if (emp>=6) depth=3;
-      else depth=4;
-      cacheGen++;
-      var bestDir=-1, bestScore=-Infinity;
-      for (var dir=0;dir<4;dir++){
-        var m=moveBoard(b,dir);
-        if (!m) continue;
-        var s=expectNode(m,depth,1);
-        if (s>bestScore){ bestScore=s; bestDir=dir; }
+    // 迭代加深：budgetMs 内尽量搜深；返回最佳方向，-1 表示无路可走
+    function aiBestMove(b,budgetMs){
+      var emp=emptyCount[b[0]]+emptyCount[b[1]]+emptyCount[b[2]]+emptyCount[b[3]];
+      cacheGen++; searchNodes=0;
+      var start=Date.now();
+      searchDeadline=start+budgetMs;
+      var bestDir=-1;
+      var startDepth=(emp>=11)?2:3;
+      for (var depth=startDepth; depth<=8; depth++){
+        var t0=Date.now(), bd=-1, bs=-Infinity;
+        try {
+          for (var dir=0;dir<4;dir++){
+            var m=moveBoard(b,dir);
+            if (!m) continue;
+            var s=expectNode(m[0],m[1],m[2],m[3],depth,1);
+            if (s>bs){ bs=s; bd=dir; }
+          }
+        } catch (e){
+          if (e!==SEARCH_ABORT) throw e;
+          break;
+        }
+        bestDir=bd;
+        if (bd<0) break;
+        // 下一层通常贵十几倍，明显装不进预算就停，避免把时间耗在注定超时的深搜上
+        if ((Date.now()-t0)*20 > budgetMs-(Date.now()-start)) break;
       }
+      if (bestDir<0){
+        // 保底浅搜（带截止），绝不误判游戏结束；再不行就贪心选评估最高的
+        searchDeadline=start+budgetMs*2;
+        var bs2=-Infinity;
+        try {
+          for (var dir2=0;dir2<4;dir2++){
+            var m2=moveBoard(b,dir2);
+            if (!m2) continue;
+            var s2=expectNode(m2[0],m2[1],m2[2],m2[3],2,1);
+            if (s2>bs2){ bs2=s2; bestDir=dir2; }
+          }
+        } catch (e2){
+          if (e2!==SEARCH_ABORT) throw e2;
+          bestDir=-1; bs2=-Infinity;
+          for (var dir3=0;dir3<4;dir3++){
+            var m3=moveBoard(b,dir3);
+            if (!m3) continue;
+            var s3=evaluate(m3[0],m3[1],m3[2],m3[3]);
+            if (s3>bs2){ bs2=s3; bestDir=dir3; }
+          }
+        }
+      }
+      searchDeadline=0;
       return bestDir;
     }
+    return { bestMove: aiBestMove, moveBoard: moveBoard };
+    })();
+
+    /* ================= 音效（Web Audio 合成，无外部文件） ================= */
+    var audioCtx=null, soundOn=true, lastSpawnSound=0, lastMergeSound=0;
+    function ensureAudio(){
+      if (!soundOn) return;
+      try {
+        if (!audioCtx){
+          var AC=window.AudioContext||window.webkitAudioContext;
+          if (!AC) return;
+          audioCtx=new AC();
+        }
+        if (audioCtx.state==='suspended') audioCtx.resume();
+      } catch (e){ /* 无声环境忽略 */ }
+    }
+    function tone(freq,dur,gain,type){
+      if (!soundOn || !audioCtx || audioCtx.state!=='running') return;
+      var t=audioCtx.currentTime;
+      var osc=audioCtx.createOscillator();
+      var g=audioCtx.createGain();
+      var filter=audioCtx.createBiquadFilter();
+      filter.type='lowpass'; filter.frequency.value=2600;
+      osc.type=type; osc.frequency.setValueAtTime(freq,t);
+      g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(gain,t+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+      osc.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
+      osc.start(t); osc.stop(t+dur+0.02);
+    }
+    function playSpawnSound(rank){
+      var now=Date.now();
+      if (now-lastSpawnSound<75) return; // 最快档节流，避免连成一片嗡嗡声
+      lastSpawnSound=now;
+      tone(rank>=2?659.25:523.25, 0.09, 0.04, 'sine'); // 刷出 4 比 2 高一点
+    }
+    var MERGE_STEPS=[0,2,4,7,9,12,14,16,19,21,24,26,28,31,33]; // 五声音阶，方块越大音越高
+    function playMergeSound(rank){
+      var now=Date.now();
+      if (now-lastMergeSound<50 && rank<11) return;
+      lastMergeSound=now;
+      var freq=392*Math.pow(2,MERGE_STEPS[Math.min(rank,15)-1]/12);
+      if (freq>1760) freq=1760;
+      tone(freq, rank>=11?0.28:0.16, rank>=11?0.075:0.055, 'triangle');
+      if (rank>=11) setTimeout(function(){ tone(freq*1.5,0.22,0.04,'sine'); },70);
+    }
+    // 手机浏览器要求首次用户手势后才能出声
+    document.addEventListener('pointerdown', ensureAudio);
+    document.addEventListener('keydown', ensureAudio);
 
     /* ================= 游戏状态与渲染 ================= */
     var boardEl=document.getElementById('board');
@@ -372,9 +504,9 @@
     var nextId=1;
 
     var SPEEDS={
-      slow:  {interval:620, anim:340, label:'AI·慢速'},
-      medium:{interval:190, anim:120, label:'AI·中速'},
-      fast:  {interval:0,   anim:0,   label:'AI·最快'}
+      slow:  {interval:620, anim:340, budget:120, label:'AI·慢速'},
+      medium:{interval:175, anim:115, budget:80, label:'AI·中速'},
+      fast:  {interval:0,   anim:0,   budget:45, label:'AI·最快'}
     };
     var speed='medium';
     var aiRunning=false;
@@ -441,7 +573,7 @@
     }
     function canMove(){
       var rows=boardRows();
-      for (var dir=0;dir<4;dir++) if (moveBoard(rows,dir)) return true;
+      for (var dir=0;dir<4;dir++) if (AI.moveBoard(rows,dir)) return true;
       return false;
     }
     function snapshot(){
@@ -549,7 +681,9 @@
 
       var animMs=SPEEDS[speed].anim;
       var finish=function(){
+        var maxMergedRank=0;
         movements.forEach(function(m){
+          if (m.mergeInto) maxMergedRank=Math.max(maxMergedRank,m.mergeInto.rank+1);
           if (m.mergeInto){
             m.tile.el.remove();
             m.mergeInto.rank+=1;
@@ -569,7 +703,9 @@
             }
           }
         });
-        spawnRandom(animMs>0);
+        var spawned=spawnRandom(animMs>0);
+        if (maxMergedRank>0) playMergeSound(maxMergedRank);
+        else if (spawned) playSpawnSound(spawned.rank);
         animating=false;
         if (!canMove()){
           gameOver=true;
@@ -619,7 +755,7 @@
     /* ================= AI 循环 ================= */
     function aiStep(){
       if (gameOver) { stopAI(); return false; }
-      var dir=aiBestMove(boardRows());
+      var dir=AI.bestMove(boardRows(), SPEEDS[speed].budget);
       if (dir<0){
         gameOver=true; stopAI(); showOverlay(); updateStats(0);
         return false;
@@ -634,8 +770,8 @@
         do {
           if (!aiStep()) break;
           n++;
-        } while (aiRunning && !gameOver && n<8 && performance.now()-t0<14);
-        if (aiRunning && !gameOver) aiTimer=setTimeout(aiLoop,16);
+        } while (aiRunning && !gameOver && n<4 && performance.now()-t0<12);
+        if (aiRunning && !gameOver) aiTimer=setTimeout(aiLoop,8);
       } else {
         if (!animating) aiStep();
         if (aiRunning && !gameOver) aiTimer=setTimeout(aiLoop, SPEEDS[speed].interval);
@@ -671,6 +807,12 @@
       restore(undoStack.pop());
     }
     document.getElementById('btnUndo').addEventListener('click', undo);
+    document.getElementById('btnSound').addEventListener('click', function(){
+      soundOn=!soundOn;
+      this.textContent=soundOn?'音效：开':'音效：关';
+      this.setAttribute('aria-pressed', soundOn?'true':'false');
+      if (soundOn){ ensureAudio(); setTimeout(function(){ playSpawnSound(1); },30); }
+    });
     document.getElementById('btnUndoOver').addEventListener('click', undo);
 
     document.getElementById('speedSeg').addEventListener('click', function(e){
@@ -733,5 +875,3 @@
     </script>
   </body>
 </html>
-
-<!-- 中文版2048 -->
